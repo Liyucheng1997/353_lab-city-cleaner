@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>城市清理工 · City Cleaner</title>
+  <link rel="stylesheet" href="css/style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+<div id="app">
+
+  <!-- 加载 -->
+  <div id="loading" class="screen">
+    <div class="load-box">
+      <div class="logo-mark">🧹</div>
+      <div class="logo-big">城市清理工</div>
+      <div class="load-bar"><div id="load-fill"></div></div>
+      <div id="load-text">正在加载…</div>
+    </div>
+  </div>
+
+  <!-- 标题 -->
+  <div id="title" class="screen hidden">
+    <div class="title-wrap">
+      <div class="title-badge">CITY CLEANER</div>
+      <h1>城市清理工</h1>
+      <p class="subtitle">驾驶环卫车辆，守护城市的每一寸洁净</p>
+      <div class="title-feats">
+        <span>🌿 草坪修剪</span><span>🧹 道路清扫</span><span>💧 洒水降尘</span><span>🚛 垃圾收运</span><span>🚿 管道疏通</span>
+      </div>
+      <div class="title-buttons">
+        <button id="btn-continue" class="btn primary big">继续游戏</button>
+        <button id="btn-new" class="btn big">开始游戏</button>
+        <button id="btn-help" class="btn ghost">操作说明</button>
+      </div>
+    </div>
+    <div class="title-foot">提示：游戏进度会自动保存在浏览器中</div>
+  </div>
+
+  <!-- 环卫中心 -->
+  <div id="hub" class="screen hidden">
+    <div class="topbar">
+      <div class="brand"><span class="brand-icon">🏢</span>城市环卫中心</div>
+      <div class="tb-level">
+        <div class="lv-badge"><small>Lv</small><span id="hub-level">1</span></div>
+        <div class="xp">
+          <div class="xp-label"><b id="hub-title">见习清洁员</b><span id="hub-xp">0/100</span></div>
+          <div class="xp-bar"><div id="hub-xp-fill"></div></div>
+        </div>
+      </div>
+      <div class="tb-money">💰 <span id="hub-money">¥0</span></div>
+      <div class="tb-btns">
+        <button class="btn ghost small" id="btn-hub-help">❔ 帮助</button>
+        <button class="btn ghost small" id="btn-hub-title">⏏ 主菜单</button>
+      </div>
+    </div>
+    <div class="hub-body">
+      <div class="panel side">
+        <div class="tabs">
+          <button class="tab active" data-tab="missions">📋 任务中心</button>
+          <button class="tab" data-tab="garage">🚚 车库 · 商店</button>
+        </div>
+        <div id="tab-missions" class="tab-content"></div>
+        <div id="tab-garage" class="tab-content hidden"></div>
+      </div>
+      <div class="hub-spacer"></div>
+      <div class="panel detail" id="detail"></div>
+    </div>
+  </div>
+
+  <!-- 任务 HUD -->
+  <div id="hud" class="hidden">
+    <div class="hud-tl glass">
+      <div id="hud-mission"></div>
+      <div id="hud-objective"></div>
+      <div class="prog"><div id="hud-prog-fill"></div></div>
+      <div id="hud-prog-text"></div>
+    </div>
+    <div class="hud-tc">
+      <div id="hud-timer">00:00</div>
+      <div id="hud-timer-sub"></div>
+      <div id="hud-guide"></div>
+    </div>
+    <div class="hud-tr glass">💰 <span id="hud-money"></span><span class="sep"></span>Lv <span id="hud-level"></span></div>
+    <div class="hud-bl"><canvas id="minimap"></canvas><div class="mm-hint">M 放大地图</div></div>
+    <div class="hud-br glass">
+      <div class="speed"><span id="hud-speed">0</span><small>km/h</small></div>
+      <div id="hud-gauges"></div>
+      <div id="hud-keys"></div>
+    </div>
+    <div id="hud-prompt" class="hidden"></div>
+    <div id="banner" class="hidden"></div>
+  </div>
+
+  <!-- 疏通小游戏 -->
+  <div id="minigame" class="hidden">
+    <div class="mg-title">🚿 高压射流疏通</div>
+    <div class="mg-hp"><div id="mg-hp-fill"></div><span id="mg-hp-text"></span></div>
+    <div class="mg-bar">
+      <div id="mg-zone"></div>
+      <div id="mg-perfect"></div>
+      <div id="mg-needle"></div>
+    </div>
+    <div class="mg-row"><span id="mg-water"></span><span id="mg-combo"></span></div>
+    <div id="mg-flash" class="mg-flash"></div>
+    <div class="mg-help">指针进入<b class="g">绿色区</b>时按 <kbd>空格</kbd> 加压射流，命中<b class="y">金色区</b>为完美！ · <kbd>E</kbd> 收管</div>
+  </div>
+
+  <!-- 暂停 -->
+  <div id="pause" class="modal hidden">
+    <div class="modal-box">
+      <h2>⏸ 已暂停</h2>
+      <button class="btn primary big full" id="btn-resume">继续作业</button>
+      <button class="btn full" id="btn-restart">↻ 重新开始任务</button>
+      <button class="btn full" id="btn-pause-help">❔ 操作说明</button>
+      <button class="btn danger full" id="btn-abandon">放弃任务，返回环卫中心</button>
+    </div>
+  </div>
+
+  <!-- 结算 -->
+  <div id="result" class="modal hidden"><div id="result-box" class="result-box"></div></div>
+
+  <!-- 帮助 -->
+  <div id="help" class="modal hidden">
+    <div class="modal-box wide">
+      <h2>📖 操作说明</h2>
+      <div class="help-grid">
+        <div>
+          <h3>驾驶</h3>
+          <p><kbd>W</kbd><kbd>S</kbd> / <kbd>↑</kbd><kbd>↓</kbd> 前进 / 倒车</p>
+          <p><kbd>A</kbd><kbd>D</kbd> / <kbd>←</kbd><kbd>→</kbd> 转向</p>
+          <p><kbd>空格</kbd> 刹车</p>
+          <p><kbd>V</kbd> 切换视角（追尾 / 远景 / 俯视）</p>
+          <p>鼠标拖拽 旋转镜头 · 滚轮 缩放</p>
+          <p><kbd>M</kbd> 放大小地图 · <kbd>R</kbd> 卡住时复位</p>
+          <p><kbd>Esc</kbd> 暂停</p>
+        </div>
+        <div>
+          <h3>作业</h3>
+          <p>🌿 <b>割草</b>：驶过高草即可修剪，避开花坛</p>
+          <p>🧹 <b>扫路</b>：车头盘刷经过垃圾即可吸入，料斗满后到<b>卸料点</b>按 <kbd>E</kbd></p>
+          <p>💧 <b>洒水</b>：<kbd>F</kbd> 开关尾部喷淋；在<b>取水点</b>按住 <kbd>E</kbd> 补水</p>
+          <p>🚛 <b>收运</b>：让垃圾桶位于车辆<b>右侧</b>，停车按 <kbd>E</kbd> 机械臂抓取；到<b>回收中心</b>按 <kbd>E</kbd> 卸货</p>
+          <p>🚿 <b>疏通</b>：车尾靠近井口按 <kbd>E</kbd> 放管，按 <kbd>空格</kbd> 把握时机加压</p>
+        </div>
+      </div>
+      <p class="help-tip">完成任务赚取金钱与经验 → 升级解锁新任务 → 购买新车辆、改装引擎 / 作业装置 / 容量。用时越短星级越高，奖励越多！</p>
+      <button class="btn primary full" id="btn-help-close">知道了</button>
+    </div>
+  </div>
+
+  <div id="toasts"></div>
+</div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
