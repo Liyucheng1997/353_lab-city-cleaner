@@ -3,6 +3,7 @@ import {
   DIFF_NAMES, LEVEL_XP, MAX_LEVEL, levelFromXp, LEVEL_TITLES,
 } from './data.js';
 import { fmtTime } from './utils.js';
+import { TIMES } from './gfx/sky.js';
 
 const $ = (id) => document.getElementById(id);
 const stars = (n, max = 3) => '★'.repeat(n) + '<span class="dim">' + '★'.repeat(max - n) + '</span>';
@@ -31,6 +32,7 @@ export class UI {
     click('btn-restart', () => g.restartMission());
     click('btn-abandon', () => g.abandonMission());
     click('btn-pause-help', () => this.showHelp(true));
+    click('btn-quality', () => g.cycleQuality()); click('btn-quality2', () => g.cycleQuality());
     document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
       g.sound.init(); g.sound.play('click');
       this.tab = t.dataset.tab;
@@ -41,6 +43,7 @@ export class UI {
   }
 
   show(id, on = true) { $(id).classList.toggle('hidden', !on); }
+  setQuality(name) { for (const id of ['btn-quality', 'btn-quality2']) $(id).textContent = `🎨 画质：${name}`; }
   screen(name) { for (const s of ['loading', 'title', 'hub', 'hud']) this.show(s, s === name); }
   loading(p, text) { $('load-fill').style.width = Math.round(p * 100) + '%'; if (text) $('load-text').textContent = text; }
 
@@ -122,7 +125,7 @@ export class UI {
     $('detail').innerHTML = `
       <div class="d-head" style="--c:${tp.color}">
         <div class="d-icon">${tp.icon}</div>
-        <div><div class="d-type">${tp.name} · <span class="diff d${m.diff}">${DIFF_NAMES[m.diff]}</span></div><h2>${m.name}</h2></div>
+        <div><div class="d-type">${tp.name} · <span class="diff d${m.diff}">${DIFF_NAMES[m.diff]}</span> · ${TIMES[m.env].icon} ${TIMES[m.env].name}</div><h2>${m.name}</h2></div>
       </div>
       <p class="d-desc">${m.desc}</p>
       <div class="d-grid">

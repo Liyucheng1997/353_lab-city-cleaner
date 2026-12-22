@@ -30,17 +30,22 @@ export class Particles {
     g.setAttribute('size', new THREE.BufferAttribute(this.size, 1).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute('alpha', new THREE.BufferAttribute(this.alpha, 1).setUsage(THREE.DynamicDrawUsage));
     this.geo = g;
-    this.uniforms = { scale: { value: 600 } };
+    this.uniforms = { scale: { value: 600 }, uLit: { value: 1 } };
+    const sd = new Float32Array(max); for (let i = 0; i < max; i++) sd[i] = Math.random(); g.setAttribute('seed', new THREE.BufferAttribute(sd, 1));
     const m = new THREE.ShaderMaterial({
       uniforms: this.uniforms, transparent: true, depthWrite: false, vertexColors: true,
-      vertexShader: `attribute float size; attribute float alpha; varying vec3 vC; varying float vA; uniform float scale;
-        void main(){ vC = color; vA = alpha; vec4 mv = modelViewMatrix * vec4(position, 1.0);
+      vertexShader: `attribute float size; attribute float alpha; attribute float seed; varying vec3 vC; varying float vA, vS, vZ; uniform float scale;
+        void main(){ vC = color; vA = alpha; vS = seed; vZ = size; vec4 mv = modelViewMatrix * vec4(position, 1.0);
         gl_PointSize = size * scale / max(0.1, -mv.z); gl_Position = projectionMatrix * mv; }`,
-      fragmentShader: `varying vec3 vC; varying float vA;
-        void main(){ vec2 d = gl_PointCoord - 0.5; float r = length(d); if (r > 0.5) discard;
-        gl_FragColor = vec4(vC, vA * smoothstep(0.5, 0.15, r));
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
+      fragmentShader: `varying vec3 vC; varying float vA, vS, vZ; uniform float uLit;
+        float h( vec2 p ) { return fract( sin( dot( p, vec2( 12.9898, 78.233 ) ) ) * 43758.5453 ); }
+        float n( vec2 p ) { vec2 i = floor( p ), f = fract( p ); f = f * f * ( 3.0 - 2.0 * f ); return mix( mix( h( i ), h( i + vec2( 1, 0 ) ), f.x ), mix( h( i + vec2( 0, 1 ) ), h( i + vec2( 1, 1 ) ), f.x ), f.y ); }
+        void main(){ vec2 d = gl_PointCoord - 0.5; float r = length( d ) * 2.0; if ( r > 1.0 ) discard;
+        float puff = smoothstep( 0.28, 0.6, vZ ); // 大粒子呈絮状烟尘，小粒子为水珠/碎屑
+        float t = n( d * 5.0 + vS * 17.0 ) * 0.6 + n( d * 11.0 + vS * 31.0 ) * 0.4;
+        float a = mix( smoothstep( 1.0, 0.35, r ), smoothstep( 1.0, 0.0, r + ( t - 0.5 ) * 0.9 ) * ( 0.45 + t * 0.55 ), puff );
+        vec3 c = vC * mix( 1.0, 0.82 + 0.3 * ( 0.5 - d.y ), puff ) * uLit;
+        gl_FragColor = vec4( c, vA * a );
         }`,
     });
     this.points = new THREE.Points(g, m);
@@ -99,19 +104,19 @@ export class Particles {
 // 目标信标：光柱 + 地面光圈 + 漂浮图标
 const beamGeo = new THREE.CylinderGeometry(1, 1, 1, 24, 1, true);
 const ringGeo = new THREE.RingGeometry(0.82, 1, 48); ringGeo.rotateX(-Math.PI / 2);
-const iconGeo = new THREE.OctahedronGeometry(0.55);
+const iconGeo = new THREE.OctahedronGeometry(0.34); iconGeo.scale(1, 1.35, 1);
 beamGeo.userData.shared = ringGeo.userData.shared = iconGeo.userData.shared = true;
 export class Beacon {
   constructor(color, { radius = 1.2, height = 16, ring = true, icon = true } = {}) {
     this.group = new THREE.Group();
     const c = new THREE.Color(color);
-    this.beamMat = new THREE.MeshBasicMaterial({ map: Tex.beam, color: c, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    this.beamMat = new THREE.MeshBasicMaterial({ map: Tex.beam, color: c, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
     this.beam = new THREE.Mesh(beamGeo, this.beamMat);
     this.beam.scale.set(radius * 0.55, height, radius * 0.55);
     this.beam.position.y = height / 2;
     this.group.add(this.beam);
     if (ring) {
-      this.ringMat = new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide });
+      this.ringMat = new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide, fog: false });
       this.ring = new THREE.Mesh(ringGeo, this.ringMat);
       this.ring.scale.setScalar(radius);
       this.ring.position.y = 0.06;
@@ -130,7 +135,7 @@ export class Beacon {
     const p = t * 2 + this.phase;
     if (this.ring) { const s = 1 + Math.sin(p) * 0.06; this.ring.scale.set(this.radius * s, 1, this.radius * s); }
     if (this.icon) { this.icon.rotation.y = t * 2; this.icon.position.y = 4 + Math.sin(p) * 0.3; }
-    this.beamMat.opacity = 0.42 + Math.sin(p * 1.3) * 0.1;
+    this.beamMat.opacity = 0.13 + Math.sin(p * 1.3) * 0.035;
   }
   set visible(v) { this.group.visible = v; }
   get visible() { return this.group.visible; }

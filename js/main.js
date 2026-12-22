@@ -1,7 +1,15 @@
 import * as THREE from 'three';
+import { SunRig, GU } from './gfx/core.js';
+import { Post } from './gfx/post.js';
+import { Sky, TIMES } from './gfx/sky.js';
+import { buildPBR } from './gfx/texgen.js';
 import { buildTextures } from './textures.js';
-import { initMaterials, makeMower, makeSweeper, makeWaterTruck, makeGarbageTruck, makeJetter } from './models.js';
-import { World, SUN_DIR } from './world.js';
+import { initVehicleMaterials, makeMower, makeSweeper, makeWaterTruck, makeGarbageTruck, makeJetter } from './model/vehicles.js';
+import { initVeg } from './model/veg.js';
+import { initProps, initSignals } from './model/props.js';
+import { initCars } from './model/cars.js';
+import { World } from './world.js';
+import { Traffic } from './traffic.js';
 import { Vehicle } from './vehicle.js';
 import { Input } from './input.js';
 import { Sound } from './audio.js';
@@ -13,6 +21,23 @@ import * as D from './data.js';
 import { damp, angleDamp, clamp, V3 } from './utils.js';
 
 const MODEL_FACTORY = { mower: makeMower, sweeper: makeSweeper, water: makeWaterTruck, garbage: makeGarbageTruck, jetter: makeJetter };
+/** 画质档位：pr 像素比上限，ms 多重采样，sh 阴影贴图，det 细节可视距离，tree 树木高模距离 */
+export const QUALITY = {
+  ultra: { name: '极致', pr: 2, ms: 4, sh: 4096, ao: true, det: 190, tree: 120 },
+  high: { name: '高', pr: 1.5, ms: 4, sh: 4096, ao: true, det: 135, tree: 78 },
+  medium: { name: '中', pr: 1.15, ms: 4, sh: 2048, ao: true, det: 95, tree: 50 },
+  low: { name: '低', pr: 0.85, ms: 0, sh: 2048, ao: false, det: 60, tree: 26 },
+};
+const Q_ORDER = ['low', 'medium', 'high', 'ultra'];
+const WEATHERS = ['morning', 'noon', 'golden', 'dusk', 'night', 'overcast', 'rain', 'rainnight', 'dawn'];
+// 标题画面镜头：[起点, 终点, 起始注视点, 结束注视点]
+const SHOTS = [
+  [[-29.4, 1.7, -50], [-29.0, 2.6, -36], [-27, 5.5, 0], [-26, 5, 10]],
+  [[-15.5, 2.0, -0.9], [-10.5, 2.7, -0.6], [0, 3.0, 0.8], [0, 2.6, 0.4]],
+  [[-150, 62, 150], [-96, 54, 168], [-30, 6, 20], [-24, 4, 10]],
+  [[-54, 1.8, 26.4], [-40, 2.6, 26.8], [-10, 5.5, 29], [0, 5, 29.5]],
+  [[-104, 6.5, 74], [-120, 5.2, 78], [-112, 2, 116], [-112, 2.5, 118]],
+];
 // 后台标签页中 rAF 会暂停，用 setTimeout 兜底保证加载继续
 const nextFrame = () => new Promise(r => { let done = false; const f = () => { if (!done) { done = true; r(); } }; requestAnimationFrame(f); setTimeout(f, 60); });
 
@@ -24,7 +49,7 @@ class Game {
     this.mission = null;
     this.camMode = 0; this.camZoom = 1; this.camYawOff = 0; this.camPitch = 0; this.camHeading = 0;
     this.time = 0;
-    this.hubSel = null;
+    this.hubSel = null; this.quality = 'high'; this.resScale = 1; this.fade = 1;
     this.camTarget = new V3();
   }
 
@@ -32,69 +57,56 @@ class Game {
     this.ui = new UI(this);
     this.ui.screen('loading');
     this.ui.loading(0.05, '初始化渲染器…'); await nextFrame();
-    const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    r.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
-    r.setSize(window.innerWidth, window.innerHeight);
+    const r = this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
     r.shadowMap.enabled = true;
-    r.shadowMap.type = THREE.PCFSoftShadowMap;
-    r.toneMapping = THREE.ACESFilmicToneMapping;
-    r.toneMappingExposure = 1.0;
+    r.shadowMap.type = THREE.PCFShadowMap;
+    r.info.autoReset = false;
     document.getElementById('app').prepend(r.domElement);
     r.domElement.id = 'gl';
 
     const scene = this.scene = new THREE.Scene();
-    scene.fog = new THREE.Fog(0xc6dbea, 160, 640);
-    this.camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.3, 2400);
-    this.camera.position.set(0, 120, 200);
+    this.camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.25, 2600);
+    this.camera.position.set(0, 60, 120);
+    this.post = new Post(r);
+    this.sun = new SunRig(scene);
+    this.sky = new Sky(r, scene, this.sun, this.post);
+    const hl = this.headlight = new THREE.SpotLight(0xfff0d8, 0, 60, 0.62, 0.75, 1.6);
+    scene.add(hl, hl.target);
 
-    const hemi = new THREE.HemisphereLight(0xcfe4ff, 0x6b5f4a, 0.55);
-    scene.add(hemi);
-    const sun = this.sun = new THREE.DirectionalLight(0xfff0dc, 2.6);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    const sc = sun.shadow.camera;
-    sc.left = -75; sc.right = 75; sc.top = 75; sc.bottom = -75; sc.near = 1; sc.far = 420;
-    sun.shadow.bias = -0.0004;
-    sun.shadow.normalBias = 0.03;
-    scene.add(sun); scene.add(sun.target);
-
-    this.ui.loading(0.12, '绘制材质贴图…'); await nextFrame();
+    this.ui.loading(0.08, '绘制标识与贴图…'); await nextFrame();
     buildTextures();
-    initMaterials();
-    this.ui.loading(0.25, '建造城市街区…'); await nextFrame();
+    this.ui.loading(0.14, 'GPU 生成 PBR 材质…'); await nextFrame();
+    await buildPBR(r, Math.min(8, r.capabilities.getMaxAnisotropy()));
+    initVehicleMaterials(); initVeg(); initSignals(); initProps(); initCars();
+    this.ui.loading(0.3, '建造城市街区…'); await nextFrame();
     this.world = new World(scene);
-    this.world.build();
-
-    this.ui.loading(0.75, '生成环境光照…'); await nextFrame();
-    const pmrem = new THREE.PMREMGenerator(r);
-    const envScene = new THREE.Scene();
-    const skyMesh = new THREE.Mesh(new THREE.SphereGeometry(100, 32, 16), this.world.sky.material);
-    skyMesh.renderOrder = -1;
-    envScene.add(skyMesh);
-    const g = new THREE.Mesh(new THREE.CircleGeometry(100, 32), new THREE.MeshBasicMaterial({ color: 0x77786c }));
-    g.rotation.x = -Math.PI / 2; g.position.y = -4;
-    envScene.add(g);
-    scene.environment = pmrem.fromScene(envScene, 0.02).texture;
+    await this.world.build(async (k) => { this.ui.loading(0.3 + k * 0.42, '建造城市街区…'); await nextFrame(); });
+    this.ui.loading(0.74, '市民与车辆上街…'); await nextFrame();
+    this.traffic = new Traffic(this.world, scene);
+    this.setQuality(localStorage.getItem('cityCleaner_gfx') || 'high', false);
+    this.setEnv('golden');
 
     this.ui.loading(0.85, '准备车辆与设备…'); await nextFrame();
     this.input = new Input(r.domElement);
     this.sound = new Sound();
     this.particles = new Particles(scene, 5000);
-    this.particles.setScale(window.innerHeight * r.getPixelRatio());
     this.minimap = new Minimap(document.getElementById('minimap'), this.world);
-    this.guide = makeGuideArrow();
+    this.guide = makeGuideArrow(); this.guide.scale.setScalar(0.72);
     this.guide.visible = false;
     scene.add(this.guide);
 
     const s = D.loadSave();
     this.hasSave = !!s;
     this.save = s || D.defaultSave();
-    for (const t of D.VEHICLE_ORDER) if (this.save.owned[t]) this.getVehicle(t);
+    for (const t of D.VEHICLE_ORDER) this.getVehicle(t);
     this.parkAll();
 
     window.addEventListener('resize', () => this.resize());
     window.addEventListener('pointerdown', () => this.sound.init(), { once: false });
     window.addEventListener('keydown', () => this.sound.init());
+    this.resize();
+    this.ui.loading(0.92, '编译着色器…'); await nextFrame();
+    await this.warmup();
     this.ui.loading(1, '准备就绪'); await nextFrame();
     this.toTitle();
     this.clock = new THREE.Clock();
@@ -103,12 +115,44 @@ class Game {
   }
 
   resize() {
-    const w = window.innerWidth, h = window.innerHeight;
-    this.renderer.setSize(w, h);
-    this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
-    this.particles.setScale(h * this.renderer.getPixelRatio());
-    this.minimap.resize();
+    const w = window.innerWidth, h = window.innerHeight, q = QUALITY[this.quality], r = this.renderer;
+    const pr = Math.max(0.6, Math.min(window.devicePixelRatio * (this.quality === 'low' ? 0.85 : 1), q.pr) * (this.resScale || 1));
+    r.setPixelRatio(pr); r.setSize(w, h);
+    const W = Math.max(2, Math.floor(w * pr)), H = Math.max(2, Math.floor(h * pr));
+    this.post.samples = q.ms; this.post.aoOn = q.ao; this.post.ssrOn = this.quality !== 'low'; this.post.setSize(W, H);
+    this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
+    if (this.particles) this.particles.setScale(H);
+    this.world.haloU.uK.value = H * 0.9;
+    if (this.minimap) this.minimap.resize();
+  }
+  setQuality(k, apply = true) {
+    if (!QUALITY[k]) k = 'high';
+    this.quality = k; const q = QUALITY[k];
+    this.world.detailDist = q.det; this.world.treeDist = q.tree; this.sun.setSize(q.sh); this.resScale = 1;
+    if (apply) { localStorage.setItem('cityCleaner_gfx', k); this.resize(); }
+    this.ui.setQuality(q.name);
+  }
+  cycleQuality() { this.setQuality(Q_ORDER[(Q_ORDER.indexOf(this.quality) + 1) % Q_ORDER.length]); this.ui.toast(`🎨 画质：${QUALITY[this.quality].name}`, 'info'); }
+  /** 帧率过低时自动降低渲染分辨率 */
+  autoScale(dt) {
+    this._fa = (this._fa ?? 0.016) * 0.97 + dt * 0.03; this._ft = (this._ft || 0) + dt;
+    if (this._ft < 3 || document.hidden) return;
+    if (this._fa > 1 / 38 && this.resScale > 0.6) { this.resScale = Math.max(0.6, this.resScale - 0.12); this._ft = 0; this._fa = 0.016; this.resize(); }
+  }
+  setEnv(k) { if (this.sky.set(k)) this.fade = 1; }
+  async warmup() {
+    const all = []; for (const t of D.VEHICLE_ORDER) { const v = this.getVehicle(t); all.push(v); v.root.visible = true; }
+    const cam = new THREE.PerspectiveCamera(120, 1.6, 0.5, 2000); cam.position.set(-110, 60, 130); cam.lookAt(0, 0, 0); cam.updateMatrixWorld();
+    this.renderer.setRenderTarget(this.post.rtS); // 与实际渲染目标一致，避免同一材质编译两套程序
+    if (this.renderer.compileAsync) await Promise.race([this.renderer.compileAsync(this.scene, cam), new Promise(r => setTimeout(r, 25000))]);
+    this.renderer.setRenderTarget(null); this.renderFrame(); this.parkAll();
+  }
+  dynamics() { return [...Object.values(this.vehicles).map(v => v.root), this.traffic.group, ...(this.mission ? [this.mission.group] : []), this.particles.points, this.guide]; }
+  renderFrame() {
+    const r = this.renderer;
+    if (this.sun.farDirty) { this.world.showAll(true); this.sun.bakeFar(r, this.scene, this.camera, this.dynamics()); this.world.showAll(false); }
+    r.info.reset();
+    this.stats = this.post.render(this.scene, this.camera, this.sun.dir, this.sky.sunCol);
   }
 
   // ---------------- 车辆 ----------------
@@ -155,7 +199,7 @@ class Game {
   // ---------------- 状态流转 ----------------
   toTitle() {
     this.cleanupMission();
-    this.state = 'title';
+    this.state = 'title'; this.setEnv('golden'); this.shot = -1; this.post.dof = 0; this.clearShift();
     this.hubSel = null;
     this.parkAll();
     this.ui.hideResult(); this.ui.showPause(false);
@@ -180,7 +224,7 @@ class Game {
   continueGame() { this.toHub(); }
   toHub() {
     this.cleanupMission();
-    this.state = 'hub';
+    this.state = 'hub'; this.setEnv('morning'); this.fade = 1; this.hubSnap = true;
     this.ui.hideResult(); this.ui.showPause(false);
     this.ui.screen('hub');
     document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x.dataset.tab === this.ui.tab));
@@ -193,6 +237,7 @@ class Game {
   onHubTab(tab, vt) {
     this.hubSel = tab === 'garage' ? vt : null;
     if (this.hubSel) this.getVehicle(vt);
+    if (tab !== 'garage') this.post.dof = 0;
     this.parkAll();
   }
 
@@ -201,14 +246,14 @@ class Game {
     this.beginMission(def, D.MISSION_TYPES[def.type].vehicle);
   }
   startFree(vt) {
-    this.beginMission({ id: 'FR', type: 'free', name: '自由驾驶 · ' + D.VEHICLES[vt].short, spawn: { depot: true }, par: 0 }, vt);
+    this.beginMission({ id: 'FR', type: 'free', env: this.freeEnv || 'golden', name: '自由驾驶 · ' + D.VEHICLES[vt].short, spawn: { depot: true }, par: 0 }, vt);
   }
   beginMission(def, vt) {
     this.sound.init();
     this.cleanupMission();
     this.ui.hideResult(); this.ui.showPause(false); this.ui.showHelp(false);
     this.state = 'mission';
-    this.hubSel = null;
+    this.hubSel = null; this.post.dof = 0; this.clearShift(); this.setEnv(def.env || 'morning'); this.fade = 1;
     const p = this.player = this.getVehicle(vt);
     p.setStats(D.vehicleStats(vt, this.save.upgrades[vt]));
     this.parkAll(p);
@@ -226,14 +271,12 @@ class Game {
     this.ui.clearCache();
     this.ui.missionBanner(def.name, this.mission.objective());
     this.sound.play('start');
-    this.camHeading = p.heading; this.camYawOff = 0; this.camPitch = 0;
-    const back = new V3(-Math.sin(p.heading), 0, -Math.cos(p.heading));
-    this.camera.position.copy(p.pos).addScaledVector(back, p.model.camDist).add(new V3(0, p.model.camHeight + 2, 0));
+    this.camHeading = p.heading; this.camYawOff = 0; this.camPitch = 0; this.camSnap = true;
     this.camera.up.set(0, 1, 0);
   }
   cleanupMission() {
     if (this.mission) { this.mission.dispose(); this.mission = null; }
-    if (this.player) { this.player.beaconOn = false; this.player.locked = false; this.player.toolActive = false; }
+    if (this.player) { this.player.beaconOn = false; this.player.locked = false; this.player.toolActive = false; if (this.player.model.parts.worker) this.player.model.parts.worker.visible = true; }
     this.player = null;
     this.guide.visible = false;
     this.ui.showMinigame(false);
@@ -364,32 +407,44 @@ class Game {
       // 喷泉水柱
       for (const f of this.world.fountains) {
         if (Math.hypot(f.x - this.camera.position.x, f.z - this.camera.position.z) > 140) continue;
-        for (let i = 0; i < 3; i++) {
-          const a = Math.random() * Math.PI * 2, s = 0.5 + Math.random() * 0.6;
-          this.particles.emit(f.x, f.y, f.z, Math.cos(a) * s, 2.8 + Math.random() * 1.2, Math.sin(a) * s, 0xd8f0ff, 0.13, 1.1, { alpha: 0.6, splat: true });
+        for (let i = 0; i < 9; i++) {
+          const a = Math.random() * Math.PI * 2, s = 0.35 + Math.random() * 0.75;
+          this.particles.emit(f.x, f.y, f.z, Math.cos(a) * s, 2.8 + Math.random() * 1.2, Math.sin(a) * s, 0xd8f0ff, 0.035 + Math.random() * 0.05, 1.1, { alpha: 0.75, splat: true });
         }
       }
       this.particles.update(dt);
     }
-    this.world.update(dt, t, this.camera);
+    GU.uTime.value = t;
+    const paused = this.state === 'paused';
+    if (!paused) this.traffic.update(dt, t, this.player, this.camera);
+    this.world.update(dt, t, this.camera); this.sky.update(dt, t, this.camera);
+    // 近景阴影跟随：以镜头前方的关注点为中心
     const f = this.player ? this.player.pos : this.camTarget;
-    const snap = 0.5;
-    const tx = Math.round(f.x / snap) * snap, tz = Math.round(f.z / snap) * snap;
-    this.sun.position.set(tx + SUN_DIR.x * 200, SUN_DIR.y * 200, tz + SUN_DIR.z * 200);
-    this.sun.target.position.set(tx, 0, tz);
-    this.sun.target.updateMatrixWorld();
-    this.renderer.render(this.scene, this.camera);
+    this.sun.setNearHalf(this.state === 'hub' && this.hubSel ? 16 : this.camMode === 2 && this.player ? 60 : 38); this.sun.follow(f.x, f.z);
+    if (this.player && this.camMode !== 3) GU.uFocus.value.set(this.player.pos.x, 1.6, this.player.pos.z, 1); else GU.uFocus.value.w = 0;
+    this.updateHeadlight(); this.particles.uniforms.uLit.value = 1 - GU.uNight.value * 0.72;
+    this.fade = Math.max(0, (this.fade || 0) - dt * 1.7); this.post.fade = this.fade * this.fade;
+    this.renderFrame(); this.autoScale(dt);
     inp.endFrame();
   }
 
-  updateTitle(dt, t) {
-    const a = t * 0.035;
-    this.camTarget.set(-40, 0, 40);
-    const cp = new V3(Math.cos(a) * 150 - 40, 85, Math.sin(a) * 150 + 40);
-    this.camera.position.lerp(cp, 1 - Math.exp(-2 * dt));
-    this.camera.up.set(0, 1, 0);
-    this.camera.lookAt(this.camTarget);
+  updateHeadlight() {
+    const n = GU.uNight.value, p = this.player, hl = this.headlight;
+    hl.intensity = p && n > 0.15 ? 520 * n : 0;
+    if (!p) return;
+    const s = Math.sin(p.heading), c = Math.cos(p.heading), L = p.model.dims.L / 2;
+    hl.position.set(p.pos.x + s * L, p.y + 1.15, p.pos.z + c * L); hl.target.position.set(p.pos.x + s * (L + 14), p.y - 0.4, p.pos.z + c * (L + 14)); hl.target.updateMatrixWorld();
   }
+
+  updateTitle(dt) {
+    const D0 = 11; this.shotT = (this.shotT || 0) + dt;
+    if (this.shot < 0 || this.shotT > D0) { this.shot = (this.shot + 1) % SHOTS.length; this.shotT = 0; this.fade = 1; }
+    const k = this.shotT / D0, e = k * k * (3 - 2 * k), [a, b, la, lb] = SHOTS[this.shot], m = (p, q) => new V3(...p).lerp(new V3(...q), e);
+    if (this.shotT > D0 - 0.6) this.fade = Math.min(1, (this.shotT - D0 + 0.6) / 0.6);
+    this.camera.position.copy(m(a, b)); this.camera.up.set(0, 1, 0);
+    const l = m(la, lb); this.camera.lookAt(l); this.camTarget.copy(this.camera.position).lerp(l, 0.55); this.setLens(50, 0.25);
+  }
+  setLens(fov, near) { this.lensShift = 0; const c = this.camera; if (c.fov === fov && c.near === near) return; c.fov = fov; c.near = near; c.updateProjectionMatrix(); }
 
   updateHub(dt, t) {
     let desired, look;
@@ -398,26 +453,33 @@ class Game {
       v.heading += dt * 0.35;
       v.place(sp.x, sp.z, v.heading);
       v.y = 0.15; v.sync(0);
-      const d = v.model.camDist * 0.62 + 2.5;
+      let d = v.model.camDist * 0.68 + 1.6; const a = Math.sin(t * 0.13) * 0.35;
+      // 让车辆落在左右面板之间的空白区域
+      if (!this._hubT || t - this._hubT > 0.5) { this._hubT = t; const l = document.querySelector('.panel.side').getBoundingClientRect(), r = document.getElementById('detail').getBoundingClientRect(), w = window.innerWidth; this._hubFree = clamp((r.left - l.right) / w, 0.2, 1); this._hubShift = ((r.left + l.right) / 2 - w / 2) / w; }
+      d *= clamp(0.7 / this._hubFree, 1, 2) * Math.max(1, 1.25 / this.camera.aspect);
       this.camTarget.set(sp.x, 1.2, sp.z);
-      desired = new V3(sp.x + d * 0.35, 1.6 + v.model.dims.H * 0.6, sp.z - d);
-      look = new V3(sp.x, v.model.dims.H * 0.4, sp.z);
+      desired = new V3(sp.x + Math.sin(a) * d, 1.15 + v.model.dims.H * 0.42, sp.z - Math.cos(a) * d);
+      look = new V3(sp.x, v.model.dims.H * 0.44, sp.z);
+      this.post.dof = 0.8; this.post.focus = d; this.setLens(38, 0.25); this.lensShift = this._hubShift;
     } else {
       const c = new V3(-114, 0, 112);
       this.camTarget.copy(c);
-      desired = new V3(c.x + Math.sin(t * 0.08) * 3, 14 + Math.sin(t * 0.05) * 1.5, 80);
-      look = new V3(c.x + Math.sin(t * 0.08) * 1.5, 1.5, c.z);
+      desired = new V3(c.x + 3 + Math.sin(t * 0.07) * 5, 7.2 + Math.sin(t * 0.05) * 1.0, 82);
+      look = new V3(c.x + Math.sin(t * 0.07) * 2, 2.6, c.z); this.setLens(48, 0.25);
     }
-    this.camera.position.lerp(desired, 1 - Math.exp(-2.5 * dt));
     this.camera.up.set(0, 1, 0);
-    if (!this._look) this._look = look.clone();
+    if (this.hubSnap || !this._look) { this.hubSnap = false; this._look = look.clone(); this.camera.position.copy(desired); }
+    this.camera.position.lerp(desired, 1 - Math.exp(-2.5 * dt));
     this._look.lerp(look, 1 - Math.exp(-3 * dt));
     this.camera.lookAt(this._look);
+    const sh = this.lensShift || 0; if (sh !== this._sh) { this._sh = sh; const w = window.innerWidth, h = window.innerHeight; if (sh) this.camera.setViewOffset(w, h, -sh * w, 0, w, h); else this.camera.clearViewOffset(); }
   }
 
+  clearShift() { if (this._sh) { this._sh = 0; this.camera.clearViewOffset(); } }
   updateMission(dt, t) {
     const m = this.mission, p = this.player, inp = this.input;
-    if (inp.pressed('KeyV')) { this.camMode = (this.camMode + 1) % 3; this.ui.toast(['追尾视角', '远景视角', '俯视视角'][this.camMode], 'info'); }
+    if (inp.pressed('KeyV')) { this.camMode = (this.camMode + 1) % 4; this.camSnap = this.camMode === 3 || this.camMode === 0; this.ui.toast(['追尾视角', '远景视角', '俯视视角', '驾驶室视角'][this.camMode], 'info'); }
+    if (inp.pressed('KeyT') && m.def.type === 'free') { this.freeEnv = WEATHERS[(WEATHERS.indexOf(this.sky.key) + 1) % WEATHERS.length]; this.setEnv(this.freeEnv); this.fade = 0.7; const T = TIMES[this.freeEnv]; this.ui.toast(`${T.icon} ${T.name}`, 'info'); }
     if (inp.pressed('KeyM')) this.minimap.toggleBig();
     if (inp.pressed('KeyR') && !p.locked) this.resetVehicle();
     if (inp.pressed('KeyH')) this.ui.showHelp(document.getElementById('help').classList.contains('hidden'));
@@ -443,8 +505,8 @@ class Game {
     }
     let guideHtml = '';
     if (best && best.dist > 7) {
-      this.guide.visible = true;
-      this.guide.position.set(p.pos.x, p.y + p.model.dims.H + 1.4 + Math.sin(t * 3) * 0.15, p.pos.z);
+      this.guide.visible = this.camMode !== 3;
+      this.guide.position.set(p.pos.x, p.y + p.model.dims.H + 1.1 + Math.sin(t * 3) * 0.12, p.pos.z);
       this.guide.rotation.y = Math.atan2(-(best.x - p.pos.x), -(best.z - p.pos.z));
       this.guide.children[0].material.color.set(best.color);
       this.guide.children[0].material.emissive.set(best.color);
@@ -479,27 +541,33 @@ class Game {
     if (inp.wheel) this.camZoom = clamp(this.camZoom * (inp.wheel > 0 ? 1.1 : 0.9), 0.5, 2.2);
     this.camHeading = angleDamp(this.camHeading, p.heading, p.speed < -0.5 ? 1 : 3, dt);
     const yaw = this.camHeading + this.camYawOff;
-    const focus = new V3(p.pos.x, p.y + 1.2, p.pos.z);
+    const focus = new V3(p.pos.x, p.y + 1.2 + m.dims.H * 0.12, p.pos.z), wk = m.parts.worker;
+    if (wk) wk.visible = this.camMode !== 3;
+    if (this.camMode === 3) { // 驾驶室
+      m.root.updateMatrixWorld(true);
+      const q = m.body.localToWorld(m.eye.clone()), hd = p.heading + this.camYawOff + p.steer * 0.25;
+      this.camera.position.copy(q); this.camera.up.set(0, 1, 0);
+      this.camera.lookAt(q.x + Math.sin(hd) * 10, q.y - 0.9 - this.camPitch * 6, q.z + Math.cos(hd) * 10); this.setLens(66, 0.06); return;
+    }
+    this.setLens(50, 0.25);
     let desired;
     if (this.camMode === 2) {
       const h = 34 * this.camZoom;
-      desired = new V3(p.pos.x - Math.sin(yaw) * 6, h, p.pos.z - Math.cos(yaw) * 6);
+      desired = new V3(p.pos.x - Math.sin(yaw) * 9, h, p.pos.z - Math.cos(yaw) * 9);
     } else {
-      const mul = this.camMode === 1 ? 1.9 : 1;
-      const dist = m.camDist * this.camZoom * mul;
+      const mul = this.camMode === 1 ? 1.9 : 1, dist = m.camDist * this.camZoom * mul;
       const hgt = (m.camHeight * mul + (this.camMode === 1 ? 6 : 0)) * this.camZoom + this.camPitch * dist * 0.6;
-      desired = new V3(p.pos.x - Math.sin(yaw) * dist, p.y + Math.max(1.2, hgt), p.pos.z - Math.cos(yaw) * dist);
-      // 相机避障：沿视线检测建筑，被挡住时把相机拉近
-      const steps = 24;
-      let last = focus.clone();
-      for (let i = 1; i <= steps; i++) {
-        const q = focus.clone().lerp(desired, i / steps);
-        if (this.world.cameraBlocked(q.x, q.y, q.z)) { desired.copy(last); break; }
-        last = q;
+      // 避障：逐级抬高仰角，直到视线不穿过建筑
+      const base = Math.atan2(Math.max(0.6, hgt), dist), R = Math.hypot(dist, hgt); let best = null, bl = -1;
+      for (let k = 0; k < 9; k++) {
+        const el = Math.min(1.45, base + k * 0.14), q = new V3(p.pos.x - Math.sin(yaw) * Math.cos(el) * R, p.y + 0.6 + Math.sin(el) * R, p.pos.z - Math.cos(yaw) * Math.cos(el) * R); let last = 1, n = 22;
+        for (let i = 1; i <= n; i++) { const c = focus.clone().lerp(q, i / n); if (this.world.cameraBlocked(c.x, c.y, c.z)) { last = (i - 1) / n; break; } }
+        const need = m.dims.L * 0.5 / Math.cos(Math.min(1.2, el)) / R + 0.22, sc = last >= Math.min(1, Math.max(0.72, need)) ? 2 : last; if (sc > bl) { bl = sc; best = focus.clone().lerp(q, last); } if (sc >= 2) break;
       }
+      desired = best;
     }
-    this.camera.position.lerp(desired, 1 - Math.exp(-7 * dt));
-    this.camera.up.set(0, 1, 0);
+    if (this.camSnap) { this.camera.position.copy(desired); this.camSnap = false; }
+    this.camera.position.lerp(desired, 1 - Math.exp(-7 * dt)); this.camera.up.set(0, 1, 0);
     const look = focus.clone().add(new V3(Math.sin(this.camHeading) * 2, 0, Math.cos(this.camHeading) * 2));
     this.camera.lookAt(look);
   }

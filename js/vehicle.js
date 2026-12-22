@@ -123,6 +123,11 @@ export class Vehicle {
         if (w.front) w.steer.rotation.y = this.steer;
       }
       if (m.parts.steeringWheel) m.parts.steeringWheel.rotation.y = -this.steer * 3;
+      if (m.parts.needles) { // 车速表 / 转速表指针
+        const kmh = Math.abs(this.speed) * 3.6, rpm = 7 + Math.abs(this.throttle) * 6 + (kmh % 14) * 0.7;
+        m.parts.needles[0].rotation.z = (135 - Math.min(60, kmh) / 60 * 270) * Math.PI / 180;
+        this.rpm = damp(this.rpm || 7, rpm, 5, dt); m.parts.needles[1].rotation.z = (135 - this.rpm / 30 * 270) * Math.PI / 180;
+      }
       // 警示灯闪烁
       this.blinkT += dt;
       if (m.beaconMats) {

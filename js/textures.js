@@ -44,7 +44,7 @@ export function signTexture(text, bg = '#1f7a3e', fg = '#ffffff', w = 512, h = 1
   if (signCache.has(key)) return signCache.get(key);
   const t = canvasTexture(w, h, (g) => {
     g.fillStyle = bg; g.fillRect(0, 0, w, h);
-    g.strokeStyle = 'rgba(255,255,255,0.35)'; g.lineWidth = 6; g.strokeRect(6, 6, w - 12, h - 12);
+    if (!bg.startsWith('rgba(0,0,0,0')) { g.strokeStyle = 'rgba(255,255,255,0.35)'; g.lineWidth = 6; g.strokeRect(6, 6, w - 12, h - 12); }
     g.fillStyle = fg;
     g.font = `${font} "Microsoft YaHei","PingFang SC",sans-serif`;
     g.textAlign = 'center'; g.textBaseline = 'middle';
@@ -289,7 +289,7 @@ export function buildTextures() {
     for (let i = 0; i < 40; i++) {
       const x = 20 + rng() * 88, y = 20 + rng() * 88, r = 14 + rng() * 30;
       const gr = g.createRadialGradient(x, y, 0, x, y, r);
-      gr.addColorStop(0, 'rgba(186,150,98,0.55)'); gr.addColorStop(1, 'rgba(186,150,98,0)');
+      gr.addColorStop(0, 'rgba(182,164,136,0.42)'); gr.addColorStop(1, 'rgba(182,164,136,0)');
       g.fillStyle = gr; g.fillRect(0, 0, w, h);
     }
     speckle(g, w, h, rng, 900, ['rgba(120,95,65,1)', 'rgba(200,175,135,1)'], 1, 2, 0.5);
@@ -350,8 +350,8 @@ export function buildTextures() {
     }
   }, { srgb: true });
 
-  Tex.logo = canvasTexture(256, 128, (g, w, h) => {
-    g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, h);
+  Tex.logo = canvasTexture(512, 256, (g, w, h) => {
+    g.clearRect(0, 0, w, h); g.scale(2, 2);
     g.fillStyle = '#1f8a4c';
     g.beginPath(); g.ellipse(52, 64, 30, 44, -0.6, 0, Math.PI * 2); g.fill();
     g.strokeStyle = '#fff'; g.lineWidth = 4; g.beginPath(); g.moveTo(32, 92); g.lineTo(70, 38); g.stroke();
@@ -395,6 +395,20 @@ export function buildTextures() {
     }
   }, { wrap: false });
 
-  Tex.crosswalk = null;
+  const gauge = (max, step, unit, red) => canvasTexture(256, 256, (g, w, h) => {
+    g.fillStyle = '#0c0e10'; g.fillRect(0, 0, w, h); g.translate(128, 128); g.textAlign = 'center'; g.textBaseline = 'middle';
+    for (let i = 0; i <= max / step * 2; i++) { const v = i * step / 2, a = (225 - v / max * 270) * Math.PI / 180, big = i % 2 === 0, r0 = big ? 92 : 102; g.strokeStyle = v >= red ? '#ff4b3a' : '#e8edf0'; g.lineWidth = big ? 5 : 2.5; g.beginPath(); g.moveTo(Math.cos(a) * r0, -Math.sin(a) * r0); g.lineTo(Math.cos(a) * 114, -Math.sin(a) * 114); g.stroke(); if (big) { g.fillStyle = g.strokeStyle; g.font = 'bold 21px Arial'; g.fillText(String(v), Math.cos(a) * 72, -Math.sin(a) * 72); } }
+    g.fillStyle = '#8fd0ee'; g.font = '18px Arial'; g.fillText(unit, 0, 52);
+  }, { wrap: false });
+  Tex.gaugeV = gauge(60, 10, 'km/h', 50); Tex.gaugeR = gauge(30, 5, '×100 rpm', 25);
+  Tex.navi = canvasTexture(320, 180, (g, w, h) => {
+    g.fillStyle = '#16232c'; g.fillRect(0, 0, w, h); g.fillStyle = '#22384a'; for (let x = 0; x < 5; x++) for (let y = 0; y < 3; y++) g.fillRect(8 + x * 64, 34 + y * 50, 48, 36); g.fillStyle = '#2f6b45'; g.fillRect(136, 84, 48, 36);
+    g.strokeStyle = '#ffb02e'; g.lineWidth = 6; g.lineJoin = 'round'; g.beginPath(); g.moveTo(64, 180); g.lineTo(64, 77); g.lineTo(192, 77); g.lineTo(192, 30); g.stroke(); g.fillStyle = '#4fd1ff'; g.beginPath(); g.moveTo(64, 118); g.lineTo(54, 140); g.lineTo(64, 134); g.lineTo(74, 140); g.fill();
+    g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(0, 0, w, 26); g.fillStyle = '#fff'; g.font = 'bold 16px "Microsoft YaHei"'; g.textBaseline = 'middle'; g.fillText('城市环卫作业终端', 10, 14); g.fillStyle = '#6ee7a0'; g.fillText('● 在线', 252, 14);
+  }, { wrap: false });
+  Tex.chevron = canvasTexture(256, 64, (g, w, h) => {
+    g.fillStyle = '#f4f2ee'; g.fillRect(0, 0, w, h); g.fillStyle = '#d3241c';
+    for (let x = -h; x < w + h; x += 64) { g.beginPath(); g.moveTo(x, h); g.lineTo(x + 32, h); g.lineTo(x + 32 + h, 0); g.lineTo(x + h, 0); g.fill(); }
+  });
   return Tex;
 }

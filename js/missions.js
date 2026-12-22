@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import { V3, clamp, lerp, makeRng, smooth } from './utils.js';
 import { Tex, canvasTexture } from './textures.js';
-import { makeBin } from './models.js';
+import { makeBin } from './model/props.js';
+import { grassWind, tuftGeo } from './model/veg.js';
+import { lathe, surface } from './model/geo.js';
+import { patchMaterial } from './gfx/core.js';
 import { Beacon, lc } from './effects.js';
 
 const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new V3(), _p = new V3(), _e = new THREE.Euler();
@@ -87,35 +90,7 @@ class Mission {
 // ============================================================
 let grassGeo = null;
 function getGrassGeo() {
-  if (grassGeo) return grassGeo;
-  const pos = [], col = [], nor = [];
-  const rng = makeRng(5);
-  const blades = 7;
-  for (let i = 0; i < blades; i++) {
-    const a = rng() * Math.PI * 2, r = rng() * 0.12;
-    const bx = Math.cos(a) * r, bz = Math.sin(a) * r;
-    const ang = rng() * Math.PI;
-    const w = 0.035 + rng() * 0.02, h = 0.32 + rng() * 0.18;
-    const dx = Math.cos(ang) * w, dz = Math.sin(ang) * w;
-    const lean = (rng() - 0.5) * 0.15, leanZ = (rng() - 0.5) * 0.15;
-    const v = [
-      [bx - dx, 0, bz - dz], [bx + dx, 0, bz + dz],
-      [bx - dx * 0.6 + lean * 0.5, h * 0.55, bz - dz * 0.6 + leanZ * 0.5], [bx + dx * 0.6 + lean * 0.5, h * 0.55, bz + dz * 0.6 + leanZ * 0.5],
-      [bx + lean, h, bz + leanZ],
-    ];
-    const tris = [[0, 1, 2], [1, 3, 2], [2, 3, 4]];
-    for (const t of tris) for (const k of t) {
-      pos.push(...v[k]);
-      const y = v[k][1] / h;
-      col.push(0.3 + y * 0.7, 0.38 + y * 0.62, 0.25 + y * 0.6);
-      nor.push(0, 1, 0);
-    }
-  }
-  grassGeo = new THREE.BufferGeometry();
-  grassGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  grassGeo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  grassGeo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  grassGeo.userData.shared = true;
+  if (!grassGeo) { grassGeo = tuftGeo(28, 0.42, 0.31, 5, 3); grassGeo.userData.shared = true; }
   return grassGeo;
 }
 
@@ -134,20 +109,8 @@ class MowMission extends Mission {
       cells.push({ x: x + (this.rng() - 0.5) * 0.25, z: z + (this.rng() - 0.5) * 0.25, cut: false, yaw: this.rng() * 6.28, s: 0.9 + this.rng() * 0.35, h: 0.85 + this.rng() * 0.5, flower: -1 });
     }
     this.cells = cells; this.total = cells.length; this.cut = 0;
-    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.85 });
-    const uTime = { value: 0 };
-    mat.onBeforeCompile = (sh) => {
-      sh.uniforms.uTime = uTime;
-      sh.vertexShader = 'uniform float uTime;\n' + sh.vertexShader.replace('#include <begin_vertex>',
-        `#include <begin_vertex>
-        #ifdef USE_INSTANCING
-        vec4 ip = instanceMatrix[3];
-        float sw = sin(uTime * 2.2 + ip.x * 0.7 + ip.z * 0.5) * 0.07 + sin(uTime * 3.7 + ip.z * 1.3) * 0.03;
-        transformed.x += sw * position.y * 1.6;
-        transformed.z += cos(uTime * 1.8 + ip.x * 0.4) * 0.04 * position.y * 1.6;
-        #endif`);
-    };
-    this.uTime = uTime;
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.75, envMapIntensity: 0.7 });
+    mat.defines.LEAF = 1; patchMaterial(mat, 'tallgrass', grassWind(0));
     this.disposables.push(mat);
     const mesh = new THREE.InstancedMesh(getGrassGeo(), mat, cells.length);
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -157,7 +120,7 @@ class MowMission extends Mission {
       _m4.compose(_p.set(cell.x, 0.15, cell.z), _q.setFromAxisAngle(UP, cell.yaw), _s.set(cell.s, cell.h, cell.s));
       mesh.setMatrixAt(i, _m4);
       const k = this.rng();
-      c.setRGB(0.42 + k * 0.16, 0.6 + k * 0.14, 0.2 + k * 0.1, THREE.SRGBColorSpace);
+      c.setRGB(0.38 + k * 0.16, 0.54 + k * 0.14, 0.18 + k * 0.08, THREE.SRGBColorSpace);
       if (this.rng() < 0.12) c.setRGB(0.72, 0.68, 0.32, THREE.SRGBColorSpace);
       mesh.setColorAt(i, c);
       if (this.rng() < 0.06) { cell.flower = fl.length; fl.push(cell); }
@@ -166,7 +129,7 @@ class MowMission extends Mission {
     this.mesh = mesh;
     this.group.add(mesh);
     // 蒲公英 / 野花
-    const fGeo = new THREE.SphereGeometry(0.045, 6, 4);
+    const fGeo = new THREE.SphereGeometry(0.03, 10, 7);
     const fMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 });
     this.disposables.push(fMat);
     this.flowers = new THREE.InstancedMesh(fGeo, fMat, Math.max(1, fl.length));
@@ -200,7 +163,6 @@ class MowMission extends Mission {
     this.nearest = null; this.nearT = 0;
   }
   update(dt, t) {
-    this.uTime.value = t;
     const v = this.v, st = v.stats;
     const half = st.tool / 2, dl = 0.4, deckZ = 0.12;
     const ctr = v.localToWorld(0, deckZ);
@@ -222,7 +184,7 @@ class MowMission extends Mission {
       const lx = dx * c - dz * s, lz = dx * s + dz * c;
       if (Math.abs(lx) < half && Math.abs(lz) < dl) {
         cell.cut = true; this.cut++; cutNow++;
-        _m4.compose(_p.set(cell.x, 0.15, cell.z), _q.setFromAxisAngle(UP, cell.yaw), _s.set(cell.s * 1.1, 0.2, cell.s * 1.1));
+        _m4.compose(_p.set(cell.x, 0.15, cell.z), _q.setFromAxisAngle(UP, cell.yaw), _s.set(cell.s * 1.05, 0.2, cell.s * 1.05));
         this.mesh.setMatrixAt(idx, _m4);
         this.mesh.setColorAt(idx, col);
         if (cell.flower >= 0) {
@@ -299,19 +261,20 @@ class MowMission extends Mission {
 // ============================================================
 // 道路清扫
 // ============================================================
-const leafShape = (() => {
-  const s = new THREE.Shape();
-  s.moveTo(0, -0.1); s.bezierCurveTo(0.08, -0.05, 0.08, 0.06, 0, 0.12); s.bezierCurveTo(-0.08, 0.06, -0.08, -0.05, 0, -0.1);
-  const g = new THREE.ShapeGeometry(s, 4); g.rotateX(-Math.PI / 2);
-  return g;
-})();
+// 卷曲的落叶：带叶脉折痕与叶柄
+const leafShape = surface((s, t) => { const u = (s - 0.5) * 2, w = 0.085 * Math.sin(Math.min(1, t * 1.05) * Math.PI) * (1 + 0.22 * Math.cos(t * 22)) + (t < 0.16 ? 0.004 : 0); return [u * w, 0.03 * Math.abs(u) * Math.sin(t * 3) + 0.035 * t * t, (t - 0.5) * 0.27]; }, 6, 12, { flip: true, v1: 0.995, eps: 0.004 });
+// 揉皱的纸团：多频扰动的细分球
+const paperShape = (() => { const g = new THREE.IcosahedronGeometry(0.075, 3), p = g.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i) * 40, y = p.getY(i) * 40, z = p.getZ(i) * 40, k = 0.82 + 0.2 * Math.abs(Math.sin(x * 1.3 + y * 0.9) * Math.cos(z * 1.1 - x * 0.7)) + 0.16 * Math.sin(y * 2.1 + z * 1.7) * Math.sin(x * 2.3); p.setXYZ(i, p.getX(i) * k, p.getY(i) * k * 0.86, p.getZ(i) * k); } g.computeVertexNormals(); return g; })();
+const canShape = lathe([[0.001, -0.06], [0.026, -0.06], [0.034, -0.05], [0.034, -0.012], [0.029, 0.002], [0.034, 0.014], [0.034, 0.046], [0.027, 0.056], [0.029, 0.061], [0.026, 0.058], [0.001, 0.057]], 18).rotateZ(Math.PI / 2);
+const bottleShape = lathe([[0.001, -0.11], [0.034, -0.108], [0.038, -0.095], [0.036, -0.05], [0.038, -0.045], [0.036, 0.0], [0.038, 0.005], [0.037, 0.04], [0.026, 0.075], [0.014, 0.092], [0.014, 0.1], [0.018, 0.101], [0.018, 0.118], [0.001, 0.119]], 18).rotateZ(Math.PI / 2);
+const bagShape = surface((s, t) => { const a = s * 6.2832, f = t * Math.PI, r = Math.sin(f) * (1 + 0.2 * Math.sin(a * 4 + f * 3) + 0.12 * Math.sin(a * 9 + 1) * Math.sin(f)); return [Math.sin(a) * r * 0.16, -Math.cos(f) * 0.055 + 0.03 * Math.sin(a * 3) * Math.sin(f), Math.cos(a) * r * 0.13]; }, 30, 14, { v0: 0.02, v1: 0.98 });
 const ITEM_TYPES = {
-  leaf: { geo: leafShape, mat: () => new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.8 }), cols: [0xd9822b, 0xe8b83a, 0x9b5a2a, 0xb8442a, 0x7a9a3a], w: 1, y: 0.012, sc: [1.5, 2.4] },
-  paper: { geo: new THREE.IcosahedronGeometry(0.075, 0), mat: () => new THREE.MeshStandardMaterial({ roughness: 0.9, flatShading: true }), cols: [0xf4f1ea, 0xe9e2d0, 0xdfe8f0, 0xf2e3c9], w: 1, y: 0.07, sc: [1.2, 1.9] },
-  can: { geo: new THREE.CylinderGeometry(0.034, 0.034, 0.12, 10).rotateZ(Math.PI / 2), mat: () => new THREE.MeshStandardMaterial({ roughness: 0.3, metalness: 0.8 }), cols: [0xc0392b, 0x2463a6, 0xc9ccd0, 0x27ae60, 0xf1c40f], w: 1, y: 0.045, sc: [1.3, 1.5] },
-  bottle: { geo: new THREE.CylinderGeometry(0.04, 0.042, 0.22, 8).rotateZ(Math.PI / 2), mat: () => new THREE.MeshStandardMaterial({ roughness: 0.1, metalness: 0.1, transparent: true, opacity: 0.75 }), cols: [0x7fc8a9, 0xd8eef7, 0x8a5a2b], w: 1, y: 0.055, sc: [1.25, 1.4] },
-  bag: { geo: new THREE.SphereGeometry(0.14, 8, 6).scale(1, 0.35, 0.8), mat: () => new THREE.MeshStandardMaterial({ roughness: 0.5, transparent: true, opacity: 0.85 }), cols: [0xffffff, 0x3a7bd5, 0xe8e8e8, 0x222222], w: 2, y: 0.04, sc: [1.1, 1.6] },
-  stain: { geo: new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), mat: () => new THREE.MeshStandardMaterial({ map: Tex.stain, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3, roughness: 0.9 }), cols: [0xffffff], w: 0, y: 0.006, sc: [1.0, 2.0] },
+  leaf: { geo: leafShape, mat: () => new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.75 }), cols: [0xc9711f, 0xe0a828, 0x8f4e22, 0xa83a22, 0x8a8a34], w: 1, y: 0.012, sc: [1.1, 1.9] },
+  paper: { geo: paperShape, mat: () => new THREE.MeshStandardMaterial({ roughness: 0.92, flatShading: true }), cols: [0xf4f1ea, 0xe9e2d0, 0xdfe8f0, 0xf2e3c9], w: 1, y: 0.07, sc: [1.2, 1.9] },
+  can: { geo: canShape, mat: () => new THREE.MeshStandardMaterial({ roughness: 0.24, metalness: 0.85 }), cols: [0xc0392b, 0x2463a6, 0xd9dcdf, 0x27ae60, 0xf1c40f], w: 1, y: 0.045, sc: [1.3, 1.5] },
+  bottle: { geo: bottleShape, mat: () => new THREE.MeshStandardMaterial({ roughness: 0.06, metalness: 0, transparent: true, opacity: 0.62, envMapIntensity: 1.6 }), cols: [0x7fc8a9, 0xd8eef7, 0x8a5a2b], w: 1, y: 0.055, sc: [1.25, 1.4] },
+  bag: { geo: bagShape, mat: () => new THREE.MeshStandardMaterial({ roughness: 0.38, transparent: true, opacity: 0.9 }), cols: [0xffffff, 0x3a7bd5, 0xe8e8e8, 0x222222], w: 2, y: 0.06, sc: [1.2, 1.8] },
+  stain: { geo: new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), mat: () => new THREE.MeshStandardMaterial({ map: Tex.stain, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3, roughness: 0.5 }), cols: [0xffffff], w: 0, y: 0.009, sc: [1.0, 2.0] },
 };
 for (const t of Object.values(ITEM_TYPES)) t.geo.userData.shared = true;
 
@@ -413,7 +376,7 @@ class SweepMission extends Mission {
         for (const sd of [1, -1]) {
           const bp = v.localToWorld(sd * (half - 0.4), L / 2 - 0.3);
           this.fx.emit(bp.x + (Math.random() - 0.5) * 0.6, 0.15, bp.z + (Math.random() - 0.5) * 0.6, (Math.random() - 0.5) * 1.5, 0.6 + Math.random() * 0.6, (Math.random() - 0.5) * 1.5,
-            0xb8a58a, 0.5 + Math.random() * 0.4, 0.9, { g: -0.3, drag: 1.5, grow: 0.8, alpha: 0.35 });
+            0xb8a58a, 0.55 + Math.random() * 0.5, 1.1, { g: 0.25, drag: 1.8, grow: 1.3, alpha: 0.2 });
           if (Math.random() < 0.5) this.fx.emit(bp.x, 0.5, bp.z, (Math.random() - 0.5) * 0.8, -0.5, (Math.random() - 0.5) * 0.8, 0xdff2ff, 0.08, 0.35, { alpha: 0.7 });
         }
       }
@@ -509,7 +472,7 @@ class WaterMission extends Mission {
     }
     this.tiles = tiles; this.total = tiles.length; this.wetCount = 0;
     const plane = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
-    const dustMat = new THREE.MeshStandardMaterial({ map: Tex.dust, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, roughness: 1, color: 0xfff2dd });
+    const dustMat = new THREE.MeshStandardMaterial({ map: Tex.dust, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, roughness: 1, color: 0xf2ece2, opacity: 0.8 });
     const wetMat = new THREE.MeshStandardMaterial({ map: wetTex, color: 0x0d1013, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, roughness: 0.08, metalness: 0.0, envMapIntensity: 1.6 });
     this.disposables.push(dustMat, wetMat, plane);
     this.dust = new THREE.InstancedMesh(plane, dustMat, tiles.length);
@@ -562,17 +525,21 @@ class WaterMission extends Mission {
       if (changed) { this.wet.instanceMatrix.needsUpdate = true; this.dust.instanceMatrix.needsUpdate = true; }
       // 喷淋粒子
       const spread = st.tool / W;
-      for (let i = 0; i < 9; i++) {
+      for (let i = 0; i < 26; i++) { // 细密水珠
         const nx = (Math.random() * 2 - 1) * (W / 2 - 0.1);
         const p = v.localToWorld(nx, -L / 2 - 0.15);
-        const lvx = nx * spread * (2.2 + Math.random()), lvz = -(2.5 + Math.random() * 2.5);
-        this.fx.emit(p.x, 0.75, p.z, lvx * c + lvz * s, 0.6 + Math.random() * 1.6, -lvx * s + lvz * c,
-          Math.random() < 0.3 ? 0xe8f6ff : 0xa9d8f5, 0.12 + Math.random() * 0.12, 0.55 + Math.random() * 0.3, { alpha: 0.5, drag: 0.6, splat: true });
+        const lvx = nx * spread * (2.2 + Math.random()), lvz = -(2.2 + Math.random() * 3.2);
+        this.fx.emit(p.x, 0.82, p.z, lvx * c + lvz * s, 0.5 + Math.random() * 1.9, -lvx * s + lvz * c,
+          Math.random() < 0.4 ? 0xf4fbff : 0xb6dcf2, 0.028 + Math.random() * 0.045, 0.55 + Math.random() * 0.35, { alpha: 0.75, drag: 0.5, splat: true });
+      }
+      for (let i = 0; i < 3; i++) { // 水雾
+        const nx = (Math.random() * 2 - 1) * W * 0.5, p = v.localToWorld(nx, -L / 2 - 0.5), lvx = nx * spread * 1.6, lvz = -(1.5 + Math.random() * 2);
+        this.fx.emit(p.x, 0.6 + Math.random() * 0.5, p.z, lvx * c + lvz * s, 0.3, -lvx * s + lvz * c, 0xe6f1f8, 0.6 + Math.random() * 0.4, 0.8 + Math.random() * 0.4, { g: 0.1, alpha: 0.13, drag: 1.4, grow: 1.6 });
       }
       for (const sd of [1, -1]) {
         const p = v.localToWorld(sd * (W / 2 + 0.2), -L / 2 + 0.4);
         const lvx = sd * (st.tool * 0.45 + Math.random() * 1.5), lvz = -0.5 - Math.random();
-        this.fx.emit(p.x, 0.8, p.z, lvx * c + lvz * s, 1 + Math.random(), -lvx * s + lvz * c, 0xbfe4fa, 0.14, 0.6, { alpha: 0.45, drag: 0.4, splat: true });
+        this.fx.emit(p.x, 0.8, p.z, lvx * c + lvz * s, 1 + Math.random(), -lvx * s + lvz * c, 0xd4ecfa, 0.05, 0.6, { alpha: 0.7, drag: 0.4, splat: true });
       }
       this.snd.setTool('spray', 1);
       v.toolActive = true;
@@ -833,7 +800,7 @@ class SewerMission extends Mission {
       puddle.scale.setScalar(r);
       puddle.receiveShadow = true;
       this.group.add(puddle);
-      const cover = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.05, 24), coverMat);
+      const cover = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.05, 40), coverMat);
       cover.position.set(p.x + 0.55, 0.12, p.z + 0.2);
       cover.rotation.set(0.25, 0, -0.35);
       cover.castShadow = true;
@@ -1039,7 +1006,7 @@ class FreeMission extends Mission {
   update() { this.v.toolActive = false; this.snd.setTool(null); }
   objective() { return '自由驾驶：熟悉城市道路与各个作业点'; }
   progressText() { return '按 Esc 返回环卫中心'; }
-  keys() { return [['WASD', '驾驶'], ['空格', '刹车'], ['V', '视角'], ['R', '复位']]; }
+  keys() { return [['WASD', '驾驶'], ['空格', '刹车'], ['V', '视角'], ['T', '时段天气'], ['R', '复位']]; }
 }
 
 export function createMission(game, def) {
